@@ -1,0 +1,5 @@
+uv sync
+
+uv run python scripts/run.py --datasets choi wiki50 --models mpnet sbert roberta --kernels cosine rbf --Cs 0.088 0.06 --num_docs 700 50 --min_sizes 2
+
+uv run python src/main.py 

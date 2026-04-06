@@ -1,0 +1,1002 @@
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence
+Embeddings
+Mumin Jia * 1 Jairo Diaz-Rodriguez * 1
+Abstract
+Unsupervised text segmentation is crucial because
+boundary labels are expensive, subjective, and
+often fail to transfer across domains and granularity choices. We propose Embed-KCPD, a
+training-free method that represents sentences as
+embedding vectors and estimates boundaries by
+minimizing a penalized KCPD objective. Beyond the algorithmic instantiation, we develop,
+to our knowledge, the first dependence-aware theory for KCPD under m-dependent sequences, a
+finite-memory abstraction of short-range dependence common in language. We prove an oracle
+inequality for the population penalized risk and
+a localization guarantee showing that each true
+change point is recovered within a window that
+is small relative to segment length. To connect
+theory to practice, we introduce an LLM-based
+simulation framework that generates synthetic
+documents with controlled finite-memory dependence and known boundaries, validating the predicted scaling behavior. Across standard segmentation benchmarks, Embed-KCPD often outperforms strong unsupervised baselines. A case study
+on Taylor Swift’s tweets illustrates that EmbedKCPD combines strong theoretical guarantees,
+simulated reliability, and practical effectiveness
+for text segmentation.
+1. Introduction
+Segmenting a document into coherent topical units is a core
+subroutine in many NLP and IR systems. Reliable boundaries improve retrieval, summarization, question answering,
+discourse analysis, and downstream modeling (Prince &
+Labadie´, 2007; Shtekh et al., 2018; Llopis et al., 2002; Cho
+et al., 2022). Despite this importance, text segmentation is
+*Equal contribution 1Department of Mathematics and Statistics, York University, Toronto, Canada. Correspondence to:
+Mumin Jia <amyjia@yorku.ca>, Jairo Diaz-Rodriguez <jdiazrod@yorku.ca>.
+Preprint. January 27, 2026.
+often a poor fit for standard supervised learning. The “correct” boundary locations depend on the downstream task,
+the desired granularity, and the annotation protocol, which
+can vary substantially across corpora. Labels are therefore
+expensive to obtain, difficult to standardize, and may not
+transfer cleanly across domains. This makes unsupervised
+segmentation particularly valuable in practice: a method
+that can be deployed without training labels and remains
+robust across datasets is often more useful than a narrowly
+optimized supervised model.
+Change-point detection (CPD) provides a natural statistical
+lens for unsupervised segmentation: boundaries correspond
+to indices where the data-generating distribution changes.
+Classical offline CPD methods come with strong guarantees,
+but these often rest on restrictive assumptions such as Gaussianity, independence, or homoscedasticity (Basseville &
+Nikiforov, 1993; Bai & Perron, 2003; Killick et al., 2012),
+which can be brittle for high-dimensional text representations. Kernel change-point detection (KCPD) relaxes much
+of this structure by comparing distributions through RKHS
+embeddings, enabling detection of rich distributional shifts
+without explicit density estimation (Harchaoui & Cappe,
+2007; Arlot et al., 2019). This makes KCPD a natural fit
+for embedding-based segmentation, where modern sentence
+encoders can reveal semantic changes even when lexical
+cues are weak. At the same time, deploying KCPD in text
+exposes a key theoretical limitation: most existing analyses
+assume independent observations (Garreau & Arlot, 2018),
+while language exhibits ubiquitous short-range dependence
+because adjacent units share context, discourse structure,
+and lexical overlap. This gap motivates dependence-aware
+guarantees tailored to sequential text.
+This paper introduces Embed-KCPD, a modular, trainingfree method for unsupervised text segmentation that combines pretrained sentence embeddings with kernel changepoint detection, and provides statistical guarantees for
+the resulting estimator. Given a sequence of text units
+X1, . . . , XT , we compute embeddings Yt = f(Xt) ∈ R
+d
+using a fixed encoder f. We then estimate change points by
+minimizing a penalized KCPD objective. KCPD is attractive for this setting because it detects general distributional
+changes, not only mean shifts, while remaining nonparamet1
+arXiv:2601.18788v1 [cs.CL] 26 Jan 2026
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+ric and compatible with high-dimensional representations
+(Harchaoui & Cappe, 2007; Arlot et al., 2019). Moreover,
+the penalized objective can be optimized exactly with dynamic programming and efficiently with pruning (PELT),
+which makes the method practical for long documents (Killick et al., 2012). The resulting pipeline cleanly decouples
+representation learning from statistical segmentation, so improvements in sentence encoders can be used immediately
+without retraining the segmenter.
+Beyond proposing a practical method, our goal is to provide
+a principled foundation for dependent text sequences. To
+bridge the gap between i.i.d. theory and sequential language,
+we develop, to our knowledge, the first guarantees for penalized KCPD under m-dependence, a tractable abstraction
+of finite-memory dependence. While natural language is
+not literally m-dependent, this finite-range model offers a
+clean first approximation to short-range contextual dependence and enables sharp analysis. Under this dependency
+assumption, we prove an oracle inequality for the population
+penalized risk and we establish a localization result showing that true change points are recovered within a window
+whose size is small relative to the segment lengths, yielding
+vanishing relative error as T grows.
+We connect these results to practice in two complementary
+ways. First, we introduce a controlled simulation framework that uses an LLM to generate synthetic documents
+with known change points and explicit finite-memory dependence, enabling stress tests that mirror realistic sequential
+text while retaining ground truth. Second, we provide a
+systematic empirical study of Embed-KCPD for text segmentation across standard benchmarks and multiple modern
+encoders. Across datasets, Embed-KCPD is competitive
+with established unsupervised baselines and often improves
+standard segmentation metrics. A case study on a longrunning tweet stream illustrates that the discovered segments
+align with interpretable thematic phases and can support
+downstream exploratory analysis.
+Contributions. Our main contributions are: (i)
+dependence-aware analysis of penalized KCPD under
+m-dependence, including an oracle inequality and a
+change-point localization guarantee; (ii) Embed-KCPD, a
+simple, modular, training-free pipeline for unsupervised
+text segmentation that applies offline KCPD to pretrained
+sentence embeddings; (iii) an LLM-based simulation framework for generating short range dependent text with known
+boundaries, used to validate the predicted scaling behavior;
+and (iv) an extensive empirical evaluation on diverse
+segmentation benchmarks showing that Embed-KCPD is a
+strong and practical unsupervised baseline.
+2. Related Work
+Change-point detection methods. Classical algorithms
+include Binary Segmentation (Scott & Knott, 1974), dynamic programming (Bai & Perron, 2003), and the Pruned
+Exact Linear Time (PELT) method (Killick et al., 2012),
+which offer consistency guarantees under parametric cost
+functions. Nonparametric approaches relax such assumptions using rank or divergence measures (Aminikhanghahi
+& Cook, 2017), while kernel methods embed data into reproducing kernel Hilbert spaces (Harchaoui et al., 2008).
+Recent work explores online and streaming algorithms for
+real-time detection (Ferrari et al., 2023; Hushchyn et al.,
+2020), ensemble and statistical inference methods for more
+reliable boundaries (Duy et al., 2020; Shiraishi et al., 2024),
+deep kernel learning for adaptive representations (Chang
+et al., 2019), and unsupervised deep frameworks (Truong
+et al., 2020).
+Theoretical results on CPD beyond independence. Beyond independence, CPD under dependence has been
+studied mainly for parametric or low-dimensional settings: CUSUM/MOSUM with mixing and long-run variance or self-normalization (Csorg ¨ o & Horv ¨ ath ´ , 1997; Aue
+& Horvath ´ , 2013; Horvath & Rice ´ , 2014), econometric
+structural-break tests with robust covariances (Andrews,
+1993; Bai & Perron, 1998), variance change via ICSS
+(Inclan & Tiao ´ , 1994), and penalized-contrast methods
+for dependent series (Lavielle & Moulines, 2000; Lavielle,
+2005), with extensions to high-dimensional mean shifts
+(Cho & Fryzlewicz, 2014; Wang & Samworth, 2017). To
+our knowledge, we provide the first theoretical results for
+non-parametric kernel CPD under m-dependence, aligning
+theory with modern embedding-based text segmentation.
+Text segmentation methods. Early methods like TextTiling
+(Hearst, 1994) exploit lexical cohesion, while later probabilistic approaches, including pLSA-based segmentation
+(Brants et al., 2002), dynamic programming over TF–IDF
+similarity (Fragkou et al., 2004), BayesSeg (Eisenstein &
+Barzilay, 2008), and LDA-based extensions (Riedl & Biemann, 2012; Du et al., 2013), model topical transitions via latent distributions. Recent techniques incorporate coherenceaware segmentation, semantic or embedding signals (Glavasˇ
+et al., 2016; Solbiati et al., 2021; Maraj et al., 2024; Yu et al.,
+2023; Gklezakos et al., 2024); mainly tailored to specific applications, rather than general-purpose text segmentation. In
+parallel, supervised methods frame segmentation as boundary classification, from attention-based BiLSTMs (Badjatiya
+et al., 2018) and hierarchical BiLSTMs (Koshorek et al.,
+2018), to Transformer variants using cross-segment attention (Lukasik et al., 2020) and multi-level Transformer designs (Somasundaran et al., 2020). On the contrary our
+approach is fully unsupervised text segmentation.
+2
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+3. Preliminaries and Problem
+Let Y1, · · · , YT ∈ R
+d be an observed sequence. A segmentation of 1, · · · T into K + 1 contiguous blocks is determined by change points τ K = (τ0, τ1, . . . , τK, τK+1) with
+0 = τ0 < τ1 < · · · < τK < τK+1 = T. We assume there
+exist true change points τ K such that the distribution of
+(Yt) is piecewise stationary across the K + 1 blocks. The
+task is to recover both K and the locations τ1, . . . , τK.
+Let k : R
+d × R
+d → R be a positive definite kernel with
+RKHS H. The mapping function ϕ: R
+d → H is implicitly
+defined by ϕ(yt) = k(yt, ·) ∈ H. For distributions P, Q, the
+squared maximum mean discrepancy is MMD2
+(P, Q) =
+∥µP − µQ∥
+2
+H. For data Ys, . . . , Ye, define the empirical
+block cost
+Cb(s, e) = Xe
+t=s
+k(Yt, Yt) −
+1
+e − s + 1
+Xe
+i=s
+Xe
+j=s
+k(Yi
+, Yj ),
+with expectation C(s, e) = E[Cb(s, e)]. Intuitively, Cb(s, e)
+measures within-block dispersion in RKHS.
+Penalized segmentation criterion. For a candidate segmentation τ
+′
+K′ , its cost is
+L(τ
+′
+K′ ) =
+K
+X′+1
+k=1
+Cb(τ
+′
+k−1 + 1, τ ′
+k
+) + βT K′
+,
+where βT penalizes over-segmentation. The kernel change
+point detection (KCPD) estimator is
+τbKb = arg min
+τ
+′
+K′
+L(τ
+′
+K′ ).
+L can be minimized exactly with the pruned exact linear
+time (PELT) algorithm, which under mild conditions has
+computational cost linear in the document length T.
+4. KCPD Under m-Dependence
+We now derive our main theoretical results for τbKb under
+m-dependent data. Our goal is to bridge the gap between
+the classical i.i.d. analyses of kernel change-point detection
+and the short-range dependence that arises naturally in sequential text, where adjacent units share context, discourse
+structure, and lexical overlap.
+The following assumptions formalize the statistical setting.
+Assumption 4.1 (m-dependence + within-block stationarity). The sequence (Yt)
+T
+t=1 is m-dependent: Yt ⊥ Yt
+′ whenever |t − t
+′
+| > m. Moreover, for each k = 1, . . . , K + 1,
+the subsequence {Yt : τk−1 < t ≤ τk} is strictly stationary
+with distribution Pk.
+Assumption 4.2 (kernel). The kernel k : R
+d × R
+d → R is
+bounded and characteristic: 0 ≤ k(x, y) ≤ M < ∞. Let H
+denote the associated RKHS.
+Assumption 4.3 (detectability). Let µPk
+be the RKHS mean
+embedding of block k and define ∆2
+k
+:= ∥µPk−µPk+1 ∥
+2
+H >
+0. Set ∆2
+⋆
+:= mink ∆2
+k > 0.
+Assumption 4.4 (minimum spacing). The minimal block
+length satisfies ℓT := mink(τk − τk−1) → ∞, and
+ℓT /
+√
+T log T → ∞ as T → ∞.
+Assumption 4.5 (penalty). The penalty βT satisfies βT ≥
+16M
+p
+2(8m + 5)T log T + 2M(1 + 6m), βT =
+O(
+√
+T log T).
+Assumption 4.6 (Admissible Segmentation). The estimator
+τbKb is defined as the minimizer of the penalized cost over
+the set of all partitions where every segment has length at
+least δT . We assume δT satisfies:
+δT ≍
+p
+T log T and δT ≤ ℓT /3.
+Assumption 4.7 (Signal dominance). Let λT =
+4
+√
+2 M
+p
+(8m + 5) log T and BT = (4m+2)M +
+(2m2+2m)M
+δT
+. There exists T0 such that for all T ≥ T0,
+δT
+2
+∆2
+⋆ > βT + 3λT
+√
+T + BT .
+Assumption 4.8 (Detectability on mixed intervals). There
+exist constants c0 > 0, Cm ≥ 0, and T0 such that for
+all T ≥ T0, for every pair of consecutive change points
+(τk, τk+1) and interval [s, e] with s ≤ τk < τk+1 ≤ e and
+e − s + 1 ≥ 2 δT ,
+max
+t∈Tk,s,e
+n
+C(s, e) − C(s, t) − C(t + 1, e)
+o
+≥
+c0 gk ∆2
+⋆ − Cm, gk := τk+1 − τk.
+where Tk,s,e := 
+t ∈ [τk, τk+1−1] : t−s+1 ≥ δT , e−t ≥
+δT
+	
+is the set of admissible split points inside [τk, τk+1] for
+which both subsegments [s, t] and [t + 1, e] have length at
+least δT .
+Assumptions 4.1–4.5 are standard in kernel change-point
+analysis. Assumption 4.1 allows short-range temporal dependence and assumes stationarity within each block, which
+is a common regularity condition. Assumption 4.2 (bounded,
+characteristic kernel) is textbook in MMD/RKHS theory and
+ensures that the cost is well behaved and that any distributional shift is in principle detectable. Assumption 4.3 is
+a separation condition that enforces a nontrivial gap between consecutive blocks so that changes are identifiable.
+Assumption 4.4 guarantees that each block is long enough
+for reliable estimation, with a mild rate chosen to simplify
+uniform concentration under dependence. Assumption 4.5
+calibrates the penalty at the level of stochastic fluctuations
+of the empirical cost, preventing severe oversegmentation.
+Assumptions 4.6, 4.7 and 4.8 are stronger and are only used
+for the structural and localization results. Assumption 4.6 excludes very short segments by enforcing a minimum length
+3
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+at the same order as the concentration rate, which matches
+the statistical resolution of the problem. Assumption 4.7
+requires that, at that scale, the cumulative jump signal dominates both the penalty and random fluctuations. Assumption 4.8 is a detectability condition on mixed intervals that
+straddle a true change point, ensuring that the best split
+yields a clear population improvement whenever a genuine
+change is present. It prevents cancellations so the one-split
+fit dominates stochastic noise and the penalty, matching
+the population gain, up to constants. This is reasonable for
+stationary blocks with a bounded, characteristic kernel.
+4.1. Theoretical Results
+The first step is to control how well the empirical cost approximates the population cost, uniformly over all segments.
+A Bernstein type bound for each fixed segment is provided
+by Proposition A.1 in the appendix. A union bound over all
+segments yields:
+Lemma 4.9 (uniform deviation over all segments). Let
+Assumptions 4.1 and 4.2 hold. Let ET := n
+∀ 1 ≤ s ≤ e ≤
+T : |Cb(s, e) − C(s, e)| ≤ λT
+√
+e − s + 1o
+. Then, for all
+integers T ≥ 3, Pr(ET ) ≥ 1 − T
+−1
+.
+Informally, the lemma ensures that, with high probability,
+the empirical cost computed from the data is a good approximation of the corresponding population cost for every
+segment in the sequence, simultaneously.
+As a direct consequence of this concentration and the penalty
+choice in Assumption 4.5, we obtain a simple structural
+property on truly homogeneous regions.
+Proposition 4.10 (stability on homogeneous segments). Let
+Assumptions 4.1, 4.2, and 4.5 hold. Then, with probability
+at least 1 − T
+−1
+, the following holds simultaneously for
+every segment [s, e] that does not contain a true change
+point (that is, τk−1 < s ≤ e < τk for some k) and every
+split point t with s ≤ t < e:
+Cb(s, e) < Cb(s, t) + Cb(t+1, e) + βT .
+In simple terms, in a region where the distribution does not
+change, inserting an extra change point does not improve
+the penalized empirical objective, so the procedure has no
+incentive to create spurious splits inside stationary blocks.
+For our first main result, we compare the population performance of the estimated segmentation to that of the best
+segmentation with the same penalty. This result only requires Assumption 4.1 and 4.2.
+Theorem 4.11 (oracle inequality). Assume that Assumptions 4.1 and 4.2 hold. With probability at least 1 − T
+−1
+,
+K
+Xb+1
+k=1
+C(τbk−1 + 1, τbk) + βT Kb ≤
+inf
+τ
+′
+K′
+n
+K
+X′+1
+k=1
+C(τ
+′
+k−1 + 1, τ ′
+k
+) + βT K′
+o
++ 2λT T. (1)
+This result shows that, in terms of the ideal population
+criterion, our estimator performs almost as well as the best
+segmentation that could be chosen with full knowledge of
+the true block distributions, up to a controlled statistical
+error term arising from Lemma 4.9.
+To understand individual change points, we use the stronger
+assumptions 4.3–4.8. A key structural consequence, proved
+via Lemma A.3 and Lemma A.4 in the appendix, is that
+the estimator does not merge multiple true changes into
+a single segment. In simple terms, this means that each
+estimated segment can hide at most one true change point;
+the procedure does not lump several true changes together
+into a single segment.
+Combined with a strict improvement property for mixed
+segments (Lemma A.6 in the appendix) and the uniform
+deviation event ET , this leads to the localization guarantee.
+Theorem 4.12 (localization rate). Let Assumptions 4.1–4.8
+hold. Let δT be the minimum segment length from Assumption 4.6. Then as T → ∞,
+Pr
+∀ 1 ≤ k ≤ K : min
+0≤j≤Kb
+|τbj − τ
+⋆
+k
+| ≤ δT
+
+−→ 1 (2)
+In particular,
+max
+1≤k≤K
+min
+0≤j≤Kb
+|τbj − τ
+⋆
+k
+| = Op(δT ).
+This is a particularly relevant consequence of our analysis: under our signal and spacing assumptions, every true
+change point is matched by an estimated one within a small
+window of length δT , with probability tending to one. The
+worst case error is therefore of order δT , and since δT is
+much smaller than the minimal block length ℓT , this means
+that the error is tiny compared to the size of each stationary
+segment, so each change point is recovered at an increasingly precise relative position within its block.
+Remark. The √
+T log T scaling in δT is a conservative
+sufficient condition driven by uniform concentration and a
+single global penalty. Empirically, our Embed-KCPD performs well on datasets with much shorter segments, and the
+theory should be interpreted as a conservative sanity guarantee under short-range dependence rather than a practical
+tuning rule.
+5. Embed-KCPD: Instantiation of KCPD for
+Text Segmentation
+We now instantiate Embed-KCPD as a general KCPD
+framework for text segmentation. The observed sequence
+4
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Figure 1. Segmentation accuracies versus sequence length T for Embed-KCPD applied to synthetically generated short-range dependent
+text data with GPT-4.1 and m = 20. Curves compare three embedding methods (sBERT, MPNet, text-embedding-3-small, RoBERTa).
+Dashed red line shows the growth of the number of change points K ≈ 2 log T.
+X1, . . . , XT consists of contiguous text units (sentences,
+paragraphs, or dialogue turns). Each Xt is mapped to a
+normalized vector representation Yt = f(Xt) ∈ R
+d
+, where
+f is a sentence-embedding model.
+In the text setting, change points correspond to topic or discourse changes that induce distributional shifts in the embedding space. Assumption 4.1 is natural here: while consecutive sentences are dependent through syntax and discourse,
+dependence decays quickly, and m-dependence provides a
+tractable abstraction of short-range linguistic correlations.
+Assumption 4.3 requires distinct mean embeddings across
+segments; this holds whenever topics differ sufficiently in
+their semantic representation. Assumption 4.4 enforces a
+minimum segment length, excluding degenerate cases where
+boundaries occur after only a few sentences; in practice this
+reflects the fact that coherent topics changes usually span
+multiple sentences. Finally, Assumption 4.6 corresponds to
+boundaries being marked by sufficiently salient semantic
+shifts that cannot be explained by local fluctuations.
+We implement two kernels k(y, y′
+): a Gaussian RBF, which
+satisfies Assumption 4.2, and cosine similarity. We include
+cosine to align with standard NLP practice for sentence
+embeddings, even though it violates Assumption 4.2 (it is
+non-characteristic).
+Theory–practice gap. Our analysis relies on stylized assumptions that act as a tractable proxy for short-range dependence in sequences of sentence embeddings, rather than
+a literal model of natural language. Consequently, some
+conditions are worst-case sufficient and likely loose in typical benchmarks. We view the theory as principled support
+for Embed-KCPD, while the empirical section evaluates performance with pretrained embeddings and efficient kernels
+(including cosine) under realistic text distributions.
+5.1. Empirical Evidence of Practical Consistency
+To assess the practical reach of theory for Embed-KCPD
+in text segmentation under controlled conditions with flexible assumptions, we design a simulation with synthetic
+sequences generated by the large language model GPT-4.1.
+We first generate five topic-specific documents (soccer, coffee, AI, travel, dogs), each with 500 sentences. Within each
+document, sentences are produced sequentially by prompting GPT-4.1 to add one sentence at a time, conditioning
+on the previous m ∈ {10, 20, 30} sentences and the document topic; this induces short-range dependence with finite
+memory and provides clean topic coherence. The resulting
+process is m-order Markov rather than strictly m-dependent,
+which is often a more realistic abstraction for text, where
+dependence decays with distance rather than vanishing exactly. Then, for sequence lengths T ≤ 2000, we set the
+number of change points to K = ⌈2 log T⌉, randomize
+change-point locations, and assemble each sequence by concatenating segments drawn from a random selection from
+the five documents such that consecutive segments have
+different topics. We generate 100 replicates for each (T, K).
+See details in Appendix D.5. Finally, we estimate change
+points with Embed-KCPD using four sentence-embedding
+variants and a penalty of the form βT = C
+√
+T log T, for
+C ∈ {0.001, 0.01, 0.1, 1}, matching the theorem’s asymptotic scaling.
+Evaluation metrics. Following previous work, we evaluate
+text segmentation with two standard metrics: Pk (Beeferman et al., 1999) and WindowDiff (WD) (Pevzner & Hearst,
+2002). Pk measures the probability that two sentences
+within a fixed window are incorrectly assigned to the same
+or different segments, while WD compares the number of
+predicted and true boundaries in each window, penalizing
+both false positives and false negatives. Lower scores indicate better performance. By default, the window size for
+5
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Table 1. Performance of Baselines and Embed-KCPD in Choi’s Dataset. The bolded Pk or WD values denote the best performance
+for each dataset comparing Embed-KCPD with all baselines. xy denotes mean x with standard deviation y. ∗ marks values reported in
+original papers.
+Methods 3-5 6-8 9-11 3-11
+Pk ↓ WD ↓ Pk ↓ WD ↓ Pk ↓ WD ↓ Pk ↓ WD ↓
+Unsupervised Methods
+Embed-KCPD (sBERT)
+Cosine kernel 5.25.1 5.25.1 3.33.6 3.43.8 4.14.6 4.24.7 5.75.3 5.95.4
+RBF kernel 5.45.1 5.45.1 6.75.4 6.75.5 7.66.6 7.66.6 9.27.0 9.57.1
+Embed-KCPD (MPNet)
+Cosine kernel 4.15.0 4.15.0 3.13.6 3.23.8 3.84.4 3.84.4 5.75.5 5.95.7
+RBF kernel 4.45.1 4.45.1 5.15.2 5.15.2 6.36.6 6.36.6 7.76.1 8.06.3
+Embed-KCPD (text-embedding-3-small)
+Cosine kernel 3.64.3 3.64.3 2.53.3 2.63.4 3.14.7 3.14.7 5.25.4 5.45.5
+RBF kernel 3.94.4 3.94.4 4.65.3 4.75.4 5.65.2 7.36.4 7.66.5 5.35.3
+Embed-KCPD (RoBERTa)
+Cosine kernel 4.14.8 4.14.8 2.93.5 3.13.8 3.44.3 3.64.4 5.05.2 5.35.4
+RBF kernel 4.35.0 4.35.0 4.95.0 5.05.0 5.75.5 5.75.5 8.06.2 8.36.3
+Baselines
+Coherence 4.4
+∗ 6.2
+∗ 3.1
+∗ 3.3
+∗ 2.5∗
+2.6∗
+4.0∗
+4.4∗
+GraphSeg 5.6
+∗ 8.7
+∗ 7.2
+∗ 9.4
+∗ 6.6
+∗ 9.6
+∗ 7.2
+∗ 9.0
+∗
+TextTiling 44∗ – 43∗ – 48∗ – 46∗ –
+TextTiling (MPNet) 44.65.6 86.39.6 37.66.4 76.710.1 31.15.4 70.18.8 31.76.6 71.59.6
+TextTiling (sBERT) 50.03.5 96.93.6 45.35.1 91.74.6 40.34.3 86.65.4 41.25.9 86.86.6
+Choi (Choi, 2000) 12.0
+∗ – 9.0
+∗ – 9.0
+∗ – 12.0
+∗ –
+Brants et al. (2002) 7.4
+∗ – 8.0
+∗ – 6.8
+∗ – 19.7
+∗ –
+Fragkou et al. (2004) 5.5
+∗ – 3.0
+∗ – 1.3
+∗ – 7.0
+∗ –
+Misra et al. (2009) 23.0
+∗ – 15.8
+∗ – 14.4
+∗ – 16.1
+∗ –
+both metrics is set to half the average true segment length.
+We adopt the same metrics for the experiments in Sec. 6.
+Results. Figures 3 and 4 in Appendix C summarize results
+on Pk varying C and m. The value C = 0.1 yields the best
+stable asymptotic performance as T increases, consistent
+with our theoretical scaling. Although this value is smaller
+than the conservative lower bound in our assumptions, such
+under-penalization is common in practice: it increases sensitivity to boundaries while preserving the prescribed asymptotic rate. Results also indicate that the asymptotics are not
+sensitive to the value of m, which is in practice unknown.
+Full results for C = 0.1 and m = 20 are shown in Fig. 1.
+Empirically, Pk and WD decrease as T grows (with K scaling as above), indicating improved segmentation accuracy
+consistent with our asymptotic guarantees on change-point
+recovery; despite the theoretical assumptions being only
+partially satisfied.
+6. Experimental Evaluation
+Datasets. We evaluate our methods on several widely used
+datasets for text segmentation. Choi’s dataset (Choi, 2000),
+consisting of 700 synthetic documents, serves as the benchmark for segmentation performance. Wiki-300, introduced
+by (Badjatiya et al., 2018), contains 300 documents. We
+also include two smaller datasets: Wiki-50 introduced by
+Koshorek et al. (2018) and Elements (Chen et al., 2009)
+about 118 chemical elements. In addition, we construct a
+new dataset of 20 documents by randomly selecting some
+recent abstracts from arXiv paper and concatenating them
+to form one document, to add a clean dataset unknown to
+all baseline methods. A summary of dataset statistics is presented in Table D.1. The detailed procedure for constructing
+the arXiv dataset is in Appendix D.6.
+Experimental details. For each dataset, we apply EmbedKCPD with both the cosine and RBF kernels, using four
+modern sentence embeddings for text segmentation: sBERT
+(Reimers & Gurevych, 2019), MPNet (Song et al., 2020),
+text-embedding-3-small (OpenAI, 2025), and RoBERTa
+(Liu et al., 2019). As unsupervised baselines, we include
+TextTiling (Hearst, 1994), GraphSeg (Glavas et al. ˇ , 2016),
+and Coherence (Maraj et al., 2024), and compare their performance with Embed-KCPD across all datasets. We also
+compare with a modern version of TextTiling using modern
+embeddings, following saeedabc (2025) tuning configuration for sBERT and MPNet embeddings. For the comparison
+6
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Table 2. Performance of Baselines and Embed-KCPD in Wikipedia, Elements and arXiv Dataset. The bolded Pk or WD values denote
+values where Embed-KCPD surpassed all unsupervised baselines. The last 3 rows serve only as a reference on supervised methods. xy
+denotes mean x with standard deviation y. ∗ indicates values reported from the original papers.
+Methods Wiki-300 Wiki-50 Elements arXiv
+Pk ↓ WD ↓ Pk ↓ WD ↓ Pk ↓ WD ↓ Pk ↓ WD ↓
+Unsupervised Methods
+Embed-KCPD (sBERT)
+Cosine kernel 33.913.0 35.212.3 42.415.1 43.815.3 40.015.9 47.515.9 7.97.2 8.27.6
+RBF kernel 34.212.6 37.313.7 47.217.4 51.921.0 33.315.9 44.016.6 11.29.5 11.810.1
+Embed-KCPD (MPNet)
+Cosine kernel 33.212.6 34.411.7 40.516.2 42.016.8 41.116.4 47.616.0 9.19.1 9.29.1
+RBF kernel 34.011.9 35.111.3 44.817.3 49.320.1 32.916.2 43.316.2 14.711.1 15.712.0
+Embed-KCPD (text-embedding-3-small)
+Cosine kernel 32.812.8 33.812.0 38.014.7 39.815.8 44.917.4 50.316.7 9.29.8 9.39.9
+RBF kernel 33.812.6 34.712.0 43.917.0 48.520.5 32.116.3 43.017.4 11.310.6 11.711.0
+Embed-KCPD (RoBERTa)
+Cosine kernel 32.412.8 33.711.9 39.514.7 41.615.5 37.818.7 45.517.9 8.37.9 8.88.6
+RBF kernel 33.112.9 34.312.1 44.517.2 49.220.4 33.816.5 45.416.8 10.79.4 11.710.1
+Baselines
+Coherence 50.2
+∗ 53.4
+∗ 53.512.3 71.118.4 42.418.1 54.716.6 43.08.9 45.49.3
+GraphSeg 50.711.4 54.812.8 50.217.1 50.918.7 52.919.3 42.316.3 29.011.7 29.112.1
+TextTiling 60.39.1 66.311.2 47.611.8 48.311.8 49.618.3 50.420.5 47.99.1 40.17.7
+TextTiling (MPNet) 38.112.4 46.014.3 38.914.5 44.615.4 60.819.3 60.819.3 27.17.2 39.97.9
+TextTiling (sBERT) 41.114.6 53.818.9 40.713.8 49.819.0 60.819.0 60.918.9 34.88.3 73.710.5
+Supervised Methods
+NTS 34.4∗ 31.5∗ – – – – – –
+CATS – – 16.5∗ – 18.4∗ – – –
+TextSeg – – 18.2∗ – 41.6∗ – – –
+of Choi’s dataset (Choi, 2000), we further compare other
+unsupervised methods, (Choi, 2000; Brants et al., 2002;
+Fragkou et al., 2004; Misra et al., 2009). See Appendix D.2
+for more implementation details. For the Wikipedia-based
+datasets, we additionally include supervised approaches reported in prior work: NTS (Badjatiya et al., 2018), CATS
+(Somasundaran et al., 2020), TextSeg (Koshorek et al.,
+2018). We use βT = C
+√
+T log T.
+We select a single global C using an unsupervised elbow method, setting C = 0.06 for the RBF kernel and
+C = 0.088 for the cosine kernel across all benchmarks (see
+Appendix D.3 for details). Figure 11 in Appendix indicates
+that performance remains stable across a range of C values.
+6.1. Main Results
+6.1.1. RESULTS ON CHOI’S DATASET
+Table 1 reports performance on the synthetic Choi benchmark. Across all settings, Embed-KCPD with a cosine
+kernel consistently outperforms the RBF kernel, especially
+for group 3-11, despite the cosine kernel falls outside our
+theoretical guarantees. This behavior reflects the highly stylized nature of Choi’s dataset: documents are extremely short
+and segment boundaries are dominated by sharp topic shifts
+in lexical overlap. In such settings, cosine similarity appears
+better suited to capturing these discontinuities. Among embeddings, text-embedding-3-small combined with cosine
+kernel achieves the strongest overall performance. More
+generally, Embed-KCPD exhibits stable and consistent performance across kernels and embeddings. While Coherence achieves the best scores on the 3–11 and 9–11 groups,
+Embed-KCPD delivers competitive results on a dataset that
+is widely used in the literature, despite being highly artificial
+relative to real-world text segmentation tasks.
+6.1.2. RESULTS ON OTHER BENCHMARKS
+Table 2 summarizes results on more realistic datasets: Wiki300, Wiki-50, Elements, and arXiv. We include supervised
+methods for reference.
+Comparing Embed-KCPD to unsupervised baselines.
+Embed-KCPD variants outperform all baselines across most
+datasets and evaluation metrics. As shown in Table 2,
+Embed-KCPD achieves lower Pk and WD in nearly all
+settings, with few exceptions. Importantly, even when Text7
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Figure 2. Timeline of Taylor Swift’s tweet stream segmented by Embed-KCPD using RBF and cosine kernels. Each segment is annotated
+with its tweet count (blue boxes) and an interpretation of its content (pink boxes).
+Tiling is augmented with sentence embeddings, EmbedKCPD typically achieves superior performance, indicating
+that its gains are not solely attributable to the use of embeddings. These results demonstrate the effectiveness of
+Embed-KCPD as an unsupervised method.
+Comparing kernels and embeddings. Results with EmbedKCPD using RBF and cosine kernels are more balanced
+than in Choi’s dataset: the cosine kernel surpasses the
+RBF on Wiki-300, Wiki-50, and arXiv datasets, while RBF
+achieves stronger performance on Elements. This variation
+suggests that our theoretical framework, though developed
+for characteristic kernels, does not preclude competitive
+results with alternatives in practice. Among embeddings,
+text-embedding-3-small yields the lowest Pk and WD on
+Wiki-50, while RoBERTa achieves the lowest score on the
+remaining three datasets. Overall, performance differences
+across embeddings are modest, underscoring the robustness
+of Embed-KCPD to both kernel and embedding choices.
+Comparing Embed-KCPD with supervised methods. On
+Wiki-300, Embed-KCPD achieves lower Pk than Badjatiya
+et al. (2018) across all embeddings and kernels, with WD
+approaching the supervised baseline. On Elements, EmbedKCPD attains lower Pk than Koshorek et al. (2018) for
+most kernel-embedding combinations, with the exception
+of the kCPD kernel paired with text-embedding-3-small,
+where performance remains close. These findings suggest
+that Embed-KCPD, despite being unsupervised, achieves
+performance comparable to strong supervised methods.
+7. Case Study
+To demonstrate Embed-KCPD’s practical value, we include
+a real-world case study on social-media data: 391 Taylor
+Swift tweets collected from January 2020 through May
+2025. This example shows how a practitioner can readily
+apply Embed-KCPD to detect topical shifts and conduct
+downstream analysis in a realistic setting.
+Experimental details. Consistent with Sec. 6.1, we use
+text-embedding-3-small, which delivers strong segmentation across benchmarks. Following the same procedure
+used for the benchmark datasets, we choose C via the elbow method (Fig. 10 in Appendix), yielding C = 0.03 for
+Embed-KCPD with an RBF kernel and C = 0.04 for the
+cosine kernel. Using these settings, we apply Embed-KCPD
+to Taylor Swift’s tweet stream with both kernels and analyze
+the resulting segments. The detected breakpoints appear on
+the timeline in Fig. 2.
+Interpretation. The first segment aligns with Miss Americana promotion and early COVID-19 reflections (Jan–May
+2020). The second reflects heightened political engagement
+(May–Jun 2020). A third segment, captured only by the cosine kernel, covers the folklore/evermore era (Jun 2020–Feb
+2021), followed by an extended recording/awards period
+(Feb 2021–Mar 2023). The first year of the famous Eras
+Tour marks the next segment (Mar–Dec 2023). We observe
+a minor discrepancy between RBF and cosine in the end date
+of this segment, which we treat as the same change point
+in practice. The final segment (Dec 2023–May 2025) corresponds to re-releases and broader cultural recognition. Overall, the detected boundaries closely track well-known events
+in Taylor Swift’s timeline, illustrating Embed-KCPD’s ability to recover meaningful shifts in text streams.
+8. Conclusion
+We performed both a theoretical and empirical study of kernel change-point detection under m-dependence by proving
+an oracle inequality and consistency in change points locations. Building on this, we instantiated Embed-KCPD
+for unsupervised text segmentation and presented a comprehensive empirical evaluation, demonstrating strong performance against baselines and applicability in a real dataset.
+In doing so, we bridge theoretical guarantees with practical
+effectiveness, highlighting Embed-KCPD as an applicable
+framework for text segmentation.
+8
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Impact Statement
+This paper presents work whose goal is to advance the field
+of Machine Learning. There are many potential societal
+consequences of our work, none which we feel must be
+specifically highlighted here.
+References
+Aminikhanghahi, S. and Cook, D. J. A survey of methods
+for time series change point detection. Knowledge and
+Information Systems, 51(2):339–367, 2017. ISSN 0219-
+3116. doi: 10.1007/s10115-016-0987-z. URL https:
+//doi.org/10.1007/s10115-016-0987-z.
+Andrews, D. W. K. Tests for parameter instability and structural change with unknown change point. Econometrica,
+61(4):821–856, 1993. ISSN 00129682, 14680262. URL
+http://www.jstor.org/stable/2951764.
+Arlot, S., Celisse, A., and Harchaoui, Z. A kernel multiple change-point algorithm via model selection. Journal of Machine Learning Research, 20(162):1–56, 2019.
+URL http://jmlr.org/papers/v20/16-155.
+html.
+Aue, A. and Horvath, L. Structural breaks in time series. ´
+Journal of Time Series Analysis, 34(1):1–16, 2013. doi:
+https://doi.org/10.1111/j.1467-9892.2012.00819.x. URL
+https://onlinelibrary.wiley.com/doi/
+abs/10.1111/j.1467-9892.2012.00819.x.
+Badjatiya, P., Kurisinkel, L. J., Gupta, M., and Varma, V.
+Attention-based neural text segmentation. In Pasi, G.,
+Piwowarski, B., Azzopardi, L., and Hanbury, A. (eds.),
+Advances in Information Retrieval, pp. 180–193, Cham,
+2018. Springer International Publishing. ISBN 978-3-
+319-76941-7.
+Bai, J. and Perron, P. Estimating and testing linear models
+with multiple structural changes. Econometrica, 66(1):
+47–78, 1998. ISSN 00129682, 14680262. URL http:
+//www.jstor.org/stable/2998540.
+Bai, J. and Perron, P. Computation and analysis of multiple
+structural change models. Journal of Applied Econometrics, 18(1):1–22, 2003. doi: https://doi.org/10.1002/
+jae.659. URL https://onlinelibrary.wiley.
+com/doi/abs/10.1002/jae.659.
+Basseville, M. and Nikiforov, I. Detection of Abrupt Change
+Theory and Application, volume 15. 04 1993. ISBN 0-
+13-126780-9.
+Beeferman, D., Berger, A., and Lafferty, J. Statistical
+models for text segmentation. Machine Learning, 34
+(1):177–210, 1999. ISSN 1573-0565. doi: 10.1023/
+A:1007506220214. URL https://doi.org/10.
+1023/A:1007506220214.
+Brants, T., Chen, F., and Tsochantaridis, I. Topic-based
+document segmentation with probabilistic latent semantic
+analysis. In Proceedings of the Eleventh International
+Conference on Information and Knowledge Management,
+CIKM ’02, pp. 211–218, New York, NY, USA, 2002. Association for Computing Machinery. ISBN 1581134924.
+doi: 10.1145/584792.584829. URL https://doi.
+org/10.1145/584792.584829.
+Chang, W.-C., Li, C.-L., Yang, Y., and Poczos, B. Ker- ´
+nel change-point detection with auxiliary deep generative models. In International Conference on Learning
+Representations, 2019. URL https://openreview.
+net/forum?id=r1GbfhRqF7.
+Chen, H., Branavan, S., Barzilay, R., and Karger, D. R.
+Global models of document structure using latent permutations. In Ostendorf, M., Collins, M., Narayanan, S.,
+Oard, D. W., and Vanderwende, L. (eds.), Proceedings
+of Human Language Technologies: The 2009 Annual
+Conference of the North American Chapter of the Association for Computational Linguistics, pp. 371–379,
+Boulder, Colorado, June 2009. Association for Computational Linguistics. URL https://aclanthology.
+org/N09-1042/.
+Cho, H. and Fryzlewicz, P. Multiple-change-point detection
+for high dimensional time series via sparsified binary
+segmentation. Journal of the Royal Statistical Society
+Series B: Statistical Methodology, 77(2):475–507, 07
+2014. ISSN 1369-7412. doi: 10.1111/rssb.12079. URL
+https://doi.org/10.1111/rssb.12079.
+Cho, S., Song, K., Wang, X., Liu, F., and Yu, D. Toward
+unifying text segmentation and long document summarization. In Goldberg, Y., Kozareva, Z., and Zhang,
+Y. (eds.), Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing, pp.
+106–118, Abu Dhabi, United Arab Emirates, December 2022. Association for Computational Linguistics.
+doi: 10.18653/v1/2022.emnlp-main.8. URL https:
+//aclanthology.org/2022.emnlp-main.8/.
+Choi, F. Y. Y. Advances in domain independent linear text
+segmentation. In 1st Meeting of the North American
+Chapter of the Association for Computational Linguistics, 2000. URL https://aclanthology.org/
+A00-2004/.
+Csorg ¨ o, M. and Horv ¨ ath, L. ´ Limit Theorems in ChangePoint Analysis. Wiley Series in Probability and Statistics.
+Wiley, 1997. ISBN 9780471955221. URL https://
+books.google.ca/books?id=iyXvAAAAMAAJ.
+9
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Du, L., Buntine, W., and Johnson, M. Topic segmentation with a structured topic model. In Vanderwende,
+L., Daume III, H., and Kirchhoff, K. (eds.), ´ Proceedings of the 2013 Conference of the North American
+Chapter of the Association for Computational Linguistics: Human Language Technologies, pp. 190–200, Atlanta, Georgia, June 2013. Association for Computational
+Linguistics. URL https://aclanthology.org/
+N13-1019/.
+Duy, V. N. L., Toda, H., Sugiyama, R., and Takeuchi,
+I. Computing valid p-value for optimal changepoint
+by selective inference using dynamic programming. In Larochelle, H., Ranzato, M., Hadsell,
+R., Balcan, M., and Lin, H. (eds.), Advances
+in Neural Information Processing Systems, volume 33, pp. 11356–11367. Curran Associates, Inc.,
+2020. URL https://proceedings.neurips.
+cc/paper_files/paper/2020/file/
+82b04cd5aa016d979fe048f3ddf0e8d3-Paper.
+pdf.
+Eisenstein, J. and Barzilay, R. Bayesian unsupervised topic
+segmentation. In Lapata, M. and Ng, H. T. (eds.), Proceedings of the 2008 Conference on Empirical Methods
+in Natural Language Processing, pp. 334–343, Honolulu,
+Hawaii, October 2008. Association for Computational
+Linguistics. URL https://aclanthology.org/
+D08-1035/.
+Ferrari, A., Richard, C., Bourrier, A., and Bouchikhi, I.
+Online change-point detection with kernels. Pattern
+Recognition, 133:109022, 2023. ISSN 0031-3203.
+doi: https://doi.org/10.1016/j.patcog.2022.109022.
+URL https://www.sciencedirect.com/
+science/article/pii/S0031320322005027.
+Fragkou, P., Petridis, V., and Kehagias, A. A dynamic
+programming algorithm for linear text segmentation.
+Journal of Intelligent Information Systems, 23(2):179–
+197, 2004. doi: 10.1023/B:JIIS.0000039534.65423.
+00. URL https://doi.org/10.1023/B:JIIS.
+0000039534.65423.00.
+Garreau, D. and Arlot, S. Consistent change-point detection
+with kernels. Electronic Journal of Statistics, 12(2):4440
+– 4486, 2018. doi: 10.1214/18-EJS1513. URL https:
+//doi.org/10.1214/18-EJS1513.
+Gklezakos, D. C., Misiak, T., and Bishop, D. Treeseg:
+Hierarchical topic segmentation of large transcripts, 2024.
+URL https://arxiv.org/abs/2407.12028.
+Glavas, G., Nanni, F., and Ponzetto, S. P. Unsupervised ˇ
+text segmentation using semantic relatedness graphs. In
+Gardent, C., Bernardi, R., and Titov, I. (eds.), Proceedings of the Fifth Joint Conference on Lexical and
+Computational Semantics, pp. 125–130, Berlin, Germany, August 2016. Association for Computational Linguistics. doi: 10.18653/v1/S16-2016. URL https:
+//aclanthology.org/S16-2016/.
+Harchaoui, Z. and Cappe, O. Retrospective mutiple changepoint estimation with kernels. In 2007 IEEE/SP 14th
+Workshop on Statistical Signal Processing, pp. 768–772,
+2007. doi: 10.1109/SSP.2007.4301363.
+Harchaoui, Z., Moulines, E., and Bach, F. Kernel changepoint analysis. In Koller, D., Schuurmans, D., Bengio, Y.,
+and Bottou, L. (eds.), Advances in Neural Information
+Processing Systems, volume 21. Curran Associates, Inc.,
+2008. URL https://proceedings.neurips.
+cc/paper_files/paper/2008/file/
+08b255a5d42b89b0585260b6f2360bdd-Paper.
+pdf.
+Hearst, M. A. Multi-paragraph segmentation expository
+text. In 32nd Annual Meeting of the Association for
+Computational Linguistics, pp. 9–16, Las Cruces, New
+Mexico, USA, June 1994. Association for Computational
+Linguistics. doi: 10.3115/981732.981734. URL https:
+//aclanthology.org/P94-1002/.
+Horvath, L. and Rice, G. Extensions of some classical ´
+methods in change point analysis. TEST, 23(2):219–255,
+2014. doi: 10.1007/s11749-014-0368-4.
+Hushchyn, M., Arzymatov, K., and Derkach, D. Online
+neural networks for change-point detection, 2020. URL
+https://arxiv.org/abs/2010.01388.
+Inclan, C. and Tiao, G. C. Use of cumulative sums of ´
+squares for retrospective detection of changes of variance.
+Journal of the American Statistical Association, 89(427):
+913–923, 1994. ISSN 01621459, 1537274X. URL http:
+//www.jstor.org/stable/2290916.
+Janson, S. Large deviations for sums of partly dependent
+random variables. Random Structures & Algorithms,
+24(3):234–248, 2004. doi: https://doi.org/10.1002/rsa.
+20008. URL https://onlinelibrary.wiley.
+com/doi/abs/10.1002/rsa.20008.
+Killick, R., Fearnhead, P., and Eckley, I. A. Optimal
+detection of changepoints with a linear computational
+cost. Journal of the American Statistical Association,
+107(500):1590–1598, 2012. doi: 10.1080/01621459.
+2012.737745. URL https://doi.org/10.1080/
+01621459.2012.737745.
+Koshorek, O., Cohen, A., Mor, N., Rotman, M., and Berant,
+J. Text segmentation as a supervised learning task. In
+Walker, M., Ji, H., and Stent, A. (eds.), Proceedings of
+the 2018 Conference of the North American Chapter of
+10
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+the Association for Computational Linguistics: Human
+Language Technologies, Volume 2 (Short Papers), pp.
+469–473, New Orleans, Louisiana, June 2018. Association for Computational Linguistics. doi: 10.18653/v1/
+N18-2075. URL https://aclanthology.org/
+N18-2075/.
+Lavielle, M. Using penalized contrasts for the
+change-point problem. Signal Processing, 85
+(8):1501–1510, 2005. ISSN 0165-1684. doi:
+https://doi.org/10.1016/j.sigpro.2005.01.012.
+URL https://www.sciencedirect.com/
+science/article/pii/S0165168405000381.
+Lavielle, M. and Moulines, E. Least-squares estimation of an unknown number of shifts in a time series. Journal of Time Series Analysis, 21(1):33–
+59, 2000. doi: https://doi.org/10.1111/1467-9892.
+00172. URL https://onlinelibrary.wiley.
+com/doi/abs/10.1111/1467-9892.00172.
+Liu, Y., Ott, M., Goyal, N., Du, J., Joshi, M., Chen, D., Levy,
+O., Lewis, M., Zettlemoyer, L., and Stoyanov, V. Roberta:
+A robustly optimized bert pretraining approach, 2019.
+URL https://arxiv.org/abs/1907.11692.
+Llopis, F., Rodr´ıguez, A. F., and Gonzalez, J. L. V. Text ´
+segmentation for efficient information retrieval. In Proceedings of the Third International Conference on Computational Linguistics and Intelligent Text Processing,
+CICLing ’02, pp. 373–380, Berlin, Heidelberg, 2002.
+Springer-Verlag. ISBN 3540432191.
+Lukasik, M., Dadachev, B., Papineni, K., and Simoes, ˜
+G. Text segmentation by cross segment attention. In
+Webber, B., Cohn, T., He, Y., and Liu, Y. (eds.), Proceedings of the 2020 Conference on Empirical Methods
+in Natural Language Processing (EMNLP), pp. 4707–
+4716, Online, November 2020. Association for Computational Linguistics. doi: 10.18653/v1/2020.emnlp-main.
+380. URL https://aclanthology.org/2020.
+emnlp-main.380/.
+Maraj, A., Vargas Martin, M., and Makrehchi, M. Words
+that stick: Using keyword cohesion to improve text segmentation. In Barak, L. and Alikhani, M. (eds.), Proceedings of the 28th Conference on Computational Natural Language Learning, pp. 1–9, Miami, FL, USA,
+November 2024. Association for Computational Linguistics. doi: 10.18653/v1/2024.conll-1.1. URL https:
+//aclanthology.org/2024.conll-1.1/.
+Misra, H., Yvon, F., Jose, J. M., and Cappe, O. Text
+segmentation via topic modeling: an analytical study.
+In Proceedings of the 18th ACM Conference on Information and Knowledge Management, CIKM ’09,
+pp. 1553–1556, New York, NY, USA, 2009. Association for Computing Machinery. ISBN 9781605585123.
+doi: 10.1145/1645953.1646170. URL https://doi.
+org/10.1145/1645953.1646170.
+OpenAI. OpenAI Platform Documentation, 2025.
+URL https://platform.openai.com/docs/
+overview.
+Pevzner, L. and Hearst, M. A. A critique and improvement of an evaluation metric for text segmentation. Computational Linguistics, 28(1):19–36, 2002.
+doi: 10.1162/089120102317341756. URL https://
+aclanthology.org/J02-1002/.
+Prince, V. and Labadie, A. Text segmentation based on doc- ´
+ument understanding for information retrieval. In Kedad,
+Z., Lammari, N., Metais, E., Meziane, F., and Rezgui, ´
+Y. (eds.), Natural Language Processing and Information
+Systems, pp. 295–304, Berlin, Heidelberg, 2007. Springer
+Berlin Heidelberg. ISBN 978-3-540-73351-5.
+Reimers, N. and Gurevych, I. Sentence-BERT: Sentence
+embeddings using Siamese BERT-networks. In Inui,
+K., Jiang, J., Ng, V., and Wan, X. (eds.), Proceedings of the 2019 Conference on Empirical Methods
+in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing
+(EMNLP-IJCNLP), pp. 3982–3992, Hong Kong, China,
+November 2019. Association for Computational Linguistics. doi: 10.18653/v1/D19-1410. URL https:
+//aclanthology.org/D19-1410/.
+Riedl, M. and Biemann, C. TopicTiling: A text segmentation algorithm based on LDA. In Cheung, J. C. K., Hatori,
+J., Henriquez, C., and Irvine, A. (eds.), Proceedings of
+ACL 2012 Student Research Workshop, pp. 37–42, Jeju
+Island, Korea, July 2012. Association for Computational
+Linguistics. URL https://aclanthology.org/
+W12-3307/.
+saeedabc. Extended texttiling using llm embeddings for text
+segmentation. https://github.com/saeedabc/
+llm-text-tiling, 2025. [Software].
+Scott, A. J. and Knott, M. A cluster analysis method for
+grouping means in the analysis of variance. Biometrics,
+30(3):507–512, 1974. ISSN 0006341X, 15410420. URL
+http://www.jstor.org/stable/2529204.
+Shiraishi, T., Miwa, D., Le Duy, V. N., and Takeuchi, I.
+Selective inference for change point detection by recurrent neural network. Neural Computation, 37(1):
+160–192, 12 2024. ISSN 0899-7667. doi: 10.1162/
+neco a 01724. URL https://doi.org/10.1162/
+neco_a_01724.
+11
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+Shtekh, G., Kazakova, P., Nikitinsky, N., and Skachkov, N.
+Applying topic segmentation to document-level information retrieval. In Proceedings of the 14th Central and
+Eastern European Software Engineering Conference Russia, CEE-SECR ’18, New York, NY, USA, 2018. Association for Computing Machinery. ISBN 9781450361767.
+doi: 10.1145/3290621.3290630. URL https://doi.
+org/10.1145/3290621.3290630.
+Solbiati, A., Heffernan, K., Damaskinos, G., Poddar, S.,
+Modi, S., and Cali, J. Unsupervised topic segmentation
+of meetings with bert embeddings, 2021. URL https:
+//arxiv.org/abs/2106.12978.
+Somasundaran, S. et al. Two-level transformer and auxiliary
+coherence modeling for improved text segmentation. In
+Proceedings of the AAAI Conference on Artificial Intelligence, volume 34, pp. 7797–7804, 2020.
+Song, K., Tan, X., Qin, T., Lu, J., and Liu, T.-Y. Mpnet:
+masked and permuted pre-training for language understanding. In Proceedings of the 34th International Conference on Neural Information Processing Systems, NIPS
+’20, Red Hook, NY, USA, 2020. Curran Associates Inc.
+ISBN 9781713829546.
+Truong, C., Oudre, L., and Vayatis, N. Selective review
+of offline change point detection methods. Signal
+Processing, 167:107299, 2020. ISSN 0165-1684.
+doi: https://doi.org/10.1016/j.sigpro.2019.107299.
+URL https://www.sciencedirect.com/
+science/article/pii/S0165168419303494.
+Wang, T. and Samworth, R. J. High dimensional change
+point estimation via sparse projection. Journal of the
+Royal Statistical Society Series B: Statistical Methodology, 80(1):57–83, 08 2017. ISSN 1369-7412. doi:
+10.1111/rssb.12243. URL https://doi.org/10.
+1111/rssb.12243.
+Yu, H., Deng, C., Zhang, Q., Liu, J., Chen, Q., and
+Wang, W. Improving long document topic segmentation models with enhanced coherence modeling. In
+Bouamor, H., Pino, J., and Bali, K. (eds.), Proceedings of the 2023 Conference on Empirical Methods
+in Natural Language Processing, pp. 5592–5605, Singapore, December 2023. Association for Computational Linguistics. doi: 10.18653/v1/2023.emnlp-main.
+341. URL https://aclanthology.org/2023.
+emnlp-main.341/.
+12
+Unsupervised Text Segmentation via Kernel Change-Point Detection on Sentence Embeddings
+A. Proofs
+A.1. Auxiliary Results for Lemma 1
+Proposition A.1 (m-dependent concentration for segment cost). Fix integers 1 ≤ s ≤ e ≤ T and set n = e − s + 1. Under
+Assumptions 4.1–4.2, for every x > 0,
+Pr

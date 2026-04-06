@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paper"
+version = "0.1.0"
+description = "Text segmentation experiments with Embed-KCPD"
+requires-python = ">=3.10"
+dependencies = [
+  "underthesea",
+  "sentence-transformers",
+  "ruptures",
+  "numpy",
+  "pandas",
+  "tabulate",
+  "openai",
+  "scikit-learn",
+]
+
+[tool.setuptools]
+py-modules = ["main"]

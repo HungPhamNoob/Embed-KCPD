@@ -1,0 +1,8 @@
+underthesea
+sentence-transformers
+ruptures
+numpy
+pandas
+tabulate
+openai
+scikit-learn
